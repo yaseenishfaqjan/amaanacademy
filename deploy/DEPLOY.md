@@ -55,5 +55,39 @@ curl -I https://amaanacademy.com     # HTTP/2 200
 
 ```bash
 ssh -i ~/.ssh/orion_vps root@209.145.55.76 \
-  "cd /opt/amaanacademy && git pull origin main && docker build -t amaanacademy:latest . && docker compose up -d"
+  "cd /opt/amaanacademy && git pull origin main \
+   && docker build -t yaseenishfaq/amaanacademy:latest . \
+   && docker compose up -d --force-recreate"
 ```
+
+**The command printed here until 27 Nov 2026 could not work, and it failed
+silently — twice in a row.** It read `docker build -t amaanacademy:latest`,
+but `docker-compose.yml` runs **`yaseenishfaq/amaanacademy:latest`**. Those
+are two different images. The build succeeded, printed a fresh sha256, and
+produced an image that nothing on the box runs; the container kept serving
+the previous one. Nothing reported an error at any point.
+
+Two separate traps, and you have to clear BOTH:
+
+- **The tag.** Build the name `docker-compose.yml` actually references. The
+  `# or local image: amaanacademy:latest` comment beside it is what invites
+  the wrong one — if you ever switch to the short tag, change the compose
+  file in the same commit, never just the build command.
+- **`--force-recreate`.** Without it, `docker compose up -d` sees the same
+  image *tag* and the same container config and answers
+  `Container amaanacademy-app  Running` — leaving the old container in place
+  even though the image behind that tag is new. `docker ps` then shows
+  `Up 42 minutes`, which is the tell.
+
+**So never report this deploy from its exit code.** Every step above exits 0
+on a deploy that changed nothing. Check the content inside the container,
+which skips nginx and any CDN:
+
+```bash
+ssh -i ~/.ssh/orion_vps root@209.145.55.76 \
+  "docker exec amaanacademy-app grep -c '<a string from your change>' \
+     /usr/share/nginx/html/<the page>/index.html"
+```
+
+then curl the live URL for the same string. If the container has it and the
+live URL does not, that is a cache, not a failed build.
